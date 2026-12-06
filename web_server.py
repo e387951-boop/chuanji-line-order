@@ -183,9 +183,9 @@ class Handler(BaseHTTPRequestHandler):
     if path=='/api/store-entry':
      self.customer(s); config=public_settings(db)
      if config['closed_today'] and not self.server.demo:
-      key='closed:'+config['closed_date']+':'+hashlib.sha256(s['user_id'].encode()).hexdigest()
+      key='closed:'+config['closure_mode']+':'+config['closure_date']+':'+hashlib.sha256(s['user_id'].encode()).hexdigest()
       if not db.execute('SELECT 1 FROM web_outbox WHERE id=?',(key+':customer',)).fetchone():
-       enqueue(db,key,s['user_id'],'customer',[{'type':'text','text':'今天休息不好意思🙏🙏'}])
+       enqueue(db,key,s['user_id'],'customer',[{'type':'text','text':config['closure_message']}])
      db.commit(); return self.respond(200,{'closed_today':config['closed_today']})
     if path=='/api/chat-result':
      self.customer(s); oid=str(data.get('id','')); state=data.get('state')
@@ -202,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
     if path.startswith('/api/admin/'):
      self.admin(s)
      if path=='/api/admin/day-off':
-      result=set_day_off(db,data.get('enabled')); db.commit(); return self.respond(200,result)
+      result=set_day_off(db,data.get('enabled'),mode=data.get('mode','day')); db.commit(); return self.respond(200,result)
      if path=='/api/admin/bind-notifications':
       self.customer(s)
       if self.server.demo: raise Problem('請在正式 LINE 點餐頁設定')

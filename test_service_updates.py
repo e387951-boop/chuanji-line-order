@@ -39,6 +39,26 @@ class ServiceUpdates(unittest.TestCase):
   with self.assertRaisesRegex(Problem,'今天休息'): place_order(self.db,'test-user',self.data(),True,now=self.now)
   self.assertFalse(set_day_off(self.db,False,self.now)['closed_today'])
   self.assertEqual(place_order(self.db,'test-user',self.data(),True,now=self.now)['pickup'],'2026-09-30 15:01')
+ def test_morning_rest_boundary_and_stale_checkout(self):
+  result=set_day_off(self.db,True,self.now,mode='morning')
+  self.assertEqual(result['closure_message'],'不好意思上午有事休息.下午4點正常營業')
+  config=settings(self.db)
+  self.assertTrue(closed_today(config,self.now.replace(hour=15,minute=59,second=59)))
+  self.assertFalse(closed_today(config,self.now.replace(hour=16,minute=0)))
+  self.assertFalse(closed_today(config,self.now+timedelta(days=1)))
+  with self.assertRaisesRegex(Problem,'下午4點'): place_order(self.db,'test-user',self.data(),True,now=self.now)
+  with self.assertRaises(Problem): pickup_check('2026-09-30 15:30',config,self.now)
+  self.assertEqual(pickup_check('2026-09-30 16:00',config,self.now),'2026-09-30 16:00')
+  order=place_order(self.db,'test-user',self.data(),True,now=self.now.replace(hour=16,minute=0))
+  self.assertEqual(order['pickup'],'2026-09-30 16:15')
+  with self.assertRaises(Problem): set_day_off(self.db,True,self.now.replace(hour=16),mode='morning')
+ def test_rest_switch_and_cancel(self):
+  set_day_off(self.db,True,self.now)
+  self.assertEqual(set_day_off(self.db,True,self.now,mode='morning')['closure_mode'],'morning')
+  self.assertEqual(set_day_off(self.db,True,self.now)['closure_mode'],'day')
+  self.assertTrue(closed_today(settings(self.db),self.now.replace(hour=16)))
+  self.assertFalse(set_day_off(self.db,False,self.now)['closed_today'])
+
  def test_rest_does_not_cancel_existing_order(self):
   order=place_order(self.db,'test-user',self.data(),True,now=self.now)
   set_day_off(self.db,True,self.now)

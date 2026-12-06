@@ -41,6 +41,26 @@ class ServiceAPI(unittest.TestCase):
   rows=self.db.execute('SELECT payload FROM web_outbox').fetchall()
   self.assertEqual(len(rows),1)
   self.assertEqual(json.loads(rows[0][0])['messages'][0]['text'],'今天休息不好意思🙏🙏')
+ def test_morning_notice_and_authorization(self):
+  from unittest.mock import patch
+  from datetime import datetime
+  from web_store import TZ
+  self.assertEqual(self.call('/api/admin/day-off',{'enabled':True,'mode':'morning'})[0],401)
+  self.call('/api/admin/login',{})
+  with patch('web_store.datetime') as clock:
+   clock.now.return_value=datetime(2026,12,7,10,0,tzinfo=TZ)
+   self.assertEqual(self.call('/api/admin/day-off',{'enabled':True,'mode':'invalid'})[0],400)
+   self.assertEqual(self.call('/api/admin/day-off',{'enabled':True,'mode':'morning'},csrf='bad')[0],403)
+   self.assertEqual(self.call('/api/admin/day-off',{'enabled':True,'mode':'morning'})[1]['closure_mode'],'morning')
+   self.server.demo=False
+   for _ in range(2): self.assertEqual(self.call('/api/store-entry',{})[0],200)
+   rows=self.db.execute('SELECT payload FROM web_outbox').fetchall()
+   self.assertEqual(len(rows),1)
+   self.assertEqual(json.loads(rows[0][0])['messages'][0]['text'],'不好意思上午有事休息.下午4點正常營業')
+   clock.now.return_value=datetime(2026,12,7,16,0,tzinfo=TZ)
+   self.assertFalse(self.call('/api/store-entry',{})[1]['closed_today'])
+   self.assertEqual(self.db.execute('SELECT count(*) FROM web_outbox').fetchone()[0],1)
+
  def test_chat_state_requires_order_ownership(self):
   self.assertEqual(self.call('/api/chat-result',{'id':'other','state':'sent'})[0],404)
   user=self.db.execute('SELECT user_id FROM web_sessions').fetchone()[0]

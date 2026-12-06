@@ -51,16 +51,30 @@ def connect(path,postgres=False):
 
 def settings(db): return json.loads(db.execute('SELECT data FROM web_settings WHERE id=1').fetchone()[0])
 
-def closed_today(config,now=None):
- return config.get('closed_date')==(now or datetime.now(TZ)).astimezone(TZ).date().isoformat()
+MORNING_MESSAGE='不好意思上午有事休息.下午4點正常營業'
+
+def closure(config,now=None):
+ now=(now or datetime.now(TZ)).astimezone(TZ); today=now.date().isoformat()
+ if config.get('closed_date')==today: return 'day','今天休息不好意思🙏🙏',today
+ if config.get('morning_closed_date')==today and now.hour<16: return 'morning',MORNING_MESSAGE,today
+ return '','',''
+
+def closed_today(config,now=None): return bool(closure(config,now)[0])
 
 def public_settings(db,now=None):
- config=settings(db)
- return {**config,'closed_today':closed_today(config,now)}
+ config=settings(db); mode,message,date=closure(config,now)
+ return {**config,'closed_today':bool(mode),'closure_mode':mode,'closure_message':message,'closure_date':date}
 
-def set_day_off(db,enabled,now=None):
- if type(enabled) is not bool: raise Problem('請確認休息設定')
- config=settings(db); config['closed_date']=(now or datetime.now(TZ)).astimezone(TZ).date().isoformat() if enabled else ''
+def set_day_off(db,enabled,now=None,mode='day'):
+ if type(enabled) is not bool or mode not in ('day','morning'): raise Problem('請確認休息設定')
+ now=(now or datetime.now(TZ)).astimezone(TZ)
+ if enabled and mode=='morning' and now.hour>=16: raise Problem('現在已過下午4點，不需要設定上午休息')
+ config=settings(db)
+ if enabled:
+  config['closed_date']=now.date().isoformat() if mode=='day' else ''
+  config['morning_closed_date']=now.date().isoformat() if mode=='morning' else ''
+ else:
+  config['closed_date']=''; config['morning_closed_date']=''
  db.execute('UPDATE web_settings SET data=? WHERE id=1',(js(config),))
  return public_settings(db,now)
 
@@ -141,6 +155,7 @@ def pickup_check(text,config,now=None):
  except (ValueError,AttributeError): raise Problem('請選取餐日期與時間')
  if dt.weekday()==5: raise Problem('週六公休，請選擇其他日期')
  if dt.date().isoformat()==config.get('closed_date'): raise Problem('今天休息不好意思🙏🙏')
+ if dt.date().isoformat()==config.get('morning_closed_date') and dt.hour<16: raise Problem(MORNING_MESSAGE)
  if not 11<=dt.hour<23: raise Problem('取餐時間為11:00至22:59')
  if dt<now+timedelta(minutes=config['lead_minutes']): raise Problem(f"取餐至少提前{config['lead_minutes']}分鐘")
  if dt.date()>(now+timedelta(days=config['max_days'])).date(): raise Problem(f"最多可預訂{config['max_days']}天內的餐點")
@@ -240,7 +255,7 @@ def place_order(db,user,data,demo=False,owner='',now=None):
  existing=db.execute('SELECT data FROM web_orders WHERE user_id=? AND idem=?',(user,idem)).fetchone()
  if existing: return json.loads(existing[0])
  config=settings(db)
- if closed_today(config,now): raise Problem('今天休息不好意思🙏🙏',409)
+ if closed_today(config,now): raise Problem(closure(config,now)[1],409)
  if not config['accepting']: raise Problem('店家暫停接單，請稍後再試',409)
  if data.get('payment_method')!='cash': raise Problem('線上付款尚未開通，請選擇現場付款')
  name=str(data.get('name','')).strip(); phone=re.sub(r'[\s()-]','',str(data.get('phone','')))

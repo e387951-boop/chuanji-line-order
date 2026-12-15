@@ -25,6 +25,16 @@ class ServiceAPI(unittest.TestCase):
   res=conn.getresponse()
   if res.getheader('Set-Cookie'): self.cookie=res.getheader('Set-Cookie').split(';')[0]
   status=res.status; data=json.loads(res.read()); conn.close(); return status,data
+ def test_resume_requires_admin_csrf_and_recovery_ack(self):
+  from service_recovery import initialize
+  initialize(self.db,True);self.db.commit()
+  self.assertEqual(self.call('/api/admin/resume',{'acknowledged':True})[0],401)
+  self.call('/api/admin/login',{})
+  self.assertEqual(self.call('/api/admin/resume',{'acknowledged':True},csrf='bad')[0],403)
+  self.assertEqual(self.call('/api/admin/resume',{'acknowledged':False})[0],400)
+  self.assertEqual(self.call('/api/admin/resume',{'acknowledged':True})[0],200)
+  self.assertTrue(self.call('/api/catalog')[1]['settings']['accepting'])
+
  def test_day_off_requires_admin_and_csrf(self):
   self.assertEqual(self.call('/api/admin/day-off',{'enabled':True})[0],401)
   self.assertEqual(self.call('/api/admin/login',{})[0],200)

@@ -8,6 +8,7 @@ from urllib.request import Request,urlopen
 from web_store import *
 from server import send_line, verify
 import receipt_delivery as receipts
+import service_recovery as recovery
 from line_delivery import failure_reason, quota_status
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.RLock()
@@ -22,11 +23,12 @@ def verify_line_id(token,channel):
  if data.get('aud')!=channel or data.get('iss')!='https://access.line.me' or data.get('exp',0)<=time.time() or not re.fullmatch(r'U[0-9a-f]{32}',data.get('sub','')): raise Problem('LINE 登入資訊無效',401)
  return data['sub']
 
-def deliver(db,token,owner):
+def deliver(db,token,owner,origin=""):
  while True:
   try:
    with LOCK,db:
     receipts.schedule(db,owner)
+    recovery.schedule(db,owner,origin)
     jobs=db.execute("SELECT * FROM web_outbox WHERE state='queued' AND (order_id NOT IN (SELECT id FROM web_orders) OR (id LIKE order_id || ':fallback:%' AND order_id IN (SELECT order_id FROM receipt_watch WHERE fallback='queued' AND confirmed=0))) AND due<=? ORDER BY rowid LIMIT 15",(time.time(),)).fetchall()
    for job in jobs:
     try:
@@ -201,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
      db.commit(); o['notifications']=self.notifications(o['id']); o['delivery']=receipts.status(db,o['id']); o['chat_messages']=customer_chat_card(o,self.server.liff_id,settings(db)); return self.respond(200,o)
     if path.startswith('/api/admin/'):
      self.admin(s)
+     if path=='/api/admin/resume':
+      result=recovery.resume(db,data.get('acknowledged')); db.commit(); return self.respond(200,result)
      if path=='/api/admin/day-off':
       result=set_day_off(db,data.get('enabled'),mode=data.get('mode','day')); db.commit(); return self.respond(200,result)
      if path=='/api/admin/bind-notifications':
@@ -218,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
       for key in ('name','address','phone'): config[key]=str(data.get(key,config[key])).strip()[:150]
       if not config['name']: raise Problem('請填寫店名')
       config['lead_minutes']=integer(data.get('lead_minutes',15),5,180,'備餐分鐘'); config['max_days']=integer(data.get('max_days',7),1,60,'預訂天數'); config['accepting']=bool(data.get('accepting',True))
+      if config.get('recovery_required') and config['accepting']: raise Problem('請使用上方「恢復接單」按鈕確認資料重建提示')
       db.execute('UPDATE web_settings SET data=? WHERE id=1',(js(config),)); db.commit(); return self.respond(200,{'ok':True})
      if path=='/api/admin/order':
       result=update_order(db,data); db.commit(); return self.respond(200,result)
@@ -248,12 +253,10 @@ def main():
  fresh_database=not path.exists() and not use_postgres and not args.demo
  db=connect(str(path),postgres=use_postgres)
  if fresh_database:
-  with db:
-   config_data=settings(db);config_data['accepting']=False
-   db.execute('UPDATE web_settings SET data=? WHERE id=1',(js(config_data),))
+  with db: recovery.initialize(db,fresh=True)
   print('New empty production database: accepting disabled until data restore.',flush=True)
  server=ThreadingHTTPServer(('127.0.0.1' if args.demo else '0.0.0.0',args.port),Handler); server.demo=args.demo;server.db=db
  for k,v in config.items():setattr(server,k,v)
- if not args.demo:threading.Thread(target=deliver,args=(db,config['token'],config['owner']),daemon=True).start()
+ if not args.demo:threading.Thread(target=deliver,args=(db,config['token'],config['owner'],config['origin']),daemon=True).start()
  print('Chuanji storefront and admin on '+str(args.port),flush=True);server.serve_forever()
 if __name__=='__main__':main()
